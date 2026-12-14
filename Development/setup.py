@@ -34,7 +34,7 @@ PROJECT_DIRECTORY = Path(__file__).resolve().parent
 
 setuptools.setup(
     name="gurux_compression",
-    version="1.0.1",
+    version="1.0.2",
     author="Gurux Ltd",
     author_email="gurux@gurux.fi",
     description="Gurux V.44 compression package.",
