@@ -24,7 +24,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0-only OR LicenseRef-Gurux-Commercial
 # --------------------------------------------------------------------------
-"""Strict V.44 decoding with bounded history and caller-owned binary streams."""
+"""Strict V.44 Packet/Stream decoding with caller-owned binary streams."""
 
 # Protocol state and detached snapshots intentionally span these fields/helpers.
 # pylint: disable=protected-access,too-many-instance-attributes,too-many-arguments,too-many-positional-arguments,too-many-branches,too-many-statements
@@ -36,7 +36,7 @@ from typing import BinaryIO, Callable, Optional, Tuple, Union
 from ._bit_array import _BitArray
 from ._bit_reader import _BitReader
 from ._stream_io import validate_streams, write_all
-from .enums import Operation
+from .enums import CompressionMode, Operation
 from .invalid_data_error import InvalidDataError
 from .v44_decoder_entry import V44DecoderEntry
 from .v44_options import V44Options
@@ -111,8 +111,9 @@ class V44Decoder:
             raise InterruptedError(_("Decompression stopped by trace callback."))
 
     def _append_history(self, value):
-        """Append a decoded byte while enforcing the negotiated history bound."""
-        if len(self._history) >= self._options.history_limit:
+        """Append a decoded byte, enforcing the history bound only in Stream mode."""
+        if (self._options.mode == CompressionMode.STREAM
+                and len(self._history) >= self._options.history_limit):
             raise InvalidDataError(_("Decoder history overflow before REINIT."))
         self._history.append(value)
 
@@ -267,7 +268,8 @@ class V44Decoder:
 
         Short reads and partial writes are supported. Completed history blocks
         may be written before a malformed later token or I/O failure. A final
-        FLUSH is mandatory; FLUSH preserves the dictionary, REINIT clears it.
+        FLUSH is mandatory. Packet rejects trailing data and REINIT. Stream
+        FLUSH preserves the dictionary; REINIT clears it.
         InvalidDataError denotes malformed input; stream and callback errors
         propagate unchanged. The streams must be distinct and blocking.
         """
@@ -304,6 +306,11 @@ class V44Decoder:
                     raise InvalidDataError(_("Transparent mode is not supported."))
                 if code == 1:
                     reader.align()
+                    if (self._options.mode == CompressionMode.PACKET
+                            and reader.peek() is not None):
+                        raise InvalidDataError(
+                            _("An independent V.44 packet must end after FLUSH padding.")
+                        )
                     write_all(target, memoryview(self._history)[written:])
                     written = len(self._history)
                     yield Operation.FLUSH, None, reader.position
@@ -332,6 +339,10 @@ class V44Decoder:
                         operation = Operation.STEP_UP_CODEWORD
                     yield operation, None, reader.position
                 elif code == 3:
+                    if self._options.mode == CompressionMode.PACKET:
+                        raise InvalidDataError(
+                            _("REINIT is not permitted in independent V.44 packets.")
+                        )
                     write_all(target, memoryview(self._history)[written:])
                     written = 0
                     self._reset()

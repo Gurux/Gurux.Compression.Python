@@ -4,6 +4,25 @@ V.44 compression and decompression matching Gurux.Compression.Net, implemented
 with Python's standard library. Requires Python 3.7 or newer, consistent with the
 existing implementation's dataclass requirement. Runtime dependencies: none.
 
+
+## Packet and Stream modes
+
+Packet is the default, matching Gurux.Compression.Net. Each compression or
+decompression call processes one complete independent packet; repeated calls
+start with a fresh dictionary. A full dictionary freezes while existing strings
+and extensions remain usable. Packet ignores the Stream history limit, forbids
+REINIT and requires the input to end immediately after zero-padded FLUSH.
+The mode is negotiated out of band and must match at both peers.
+
+Stream preserves the previous bounded-history behavior: history or dictionary
+exhaustion emits REINIT. Select Stream explicitly to decode older Stream data.
+Stream I/O overloads follow the selected mode: Packet compression buffers the
+whole remaining input as one packet; Stream compression uses bounded blocks.
+Packet decoding retains the decoded packet as history, so callers should bound
+packet sizes. Stream decoding retains at most the configured history window.
+
+To select Stream, use `V44Options(mode=CompressionMode.STREAM)` (`from gurux_compression import CompressionMode`).
+
 ## Installation
 
 Install `gurux_compression` from PyPI:
@@ -32,7 +51,7 @@ raises UnicodeEncodeError; encode other text explicitly before compression.
 spaces, CR, LF, dashes and braces as formatting. Both methods return bytes.
 Malformed or incomplete input raises `InvalidDataError`, a `ValueError` subclass.
 A complete message must end in FLUSH with zero alignment padding. FLUSH preserves
-the dictionary across aligned packets; REINIT clears history and restores widths.
+the dictionary across aligned FLUSH boundaries in Stream mode; REINIT clears history and restores widths.
 Empty source data produces a valid FLUSH-only message.
 
 ## Binary streams
@@ -48,13 +67,14 @@ with open("compressed.v44", "rb") as source, open("restored.bin", "wb") as targe
 
 The synchronous stream methods support nonseekable streams, short reads and
 partial writes. They leave both handles open and do not flush or seek them.
-Source and target must be different blocking binary streams. Compression uses
+Source and target must be different blocking binary streams. Stream mode compression uses
 blocks of at most `min(history_limit, 65536)` bytes. Decoding retains at most one
 negotiated history plus a small input buffer. Completed blocks may already be
 written when later input is malformed or an I/O error occurs. Stream and callback
 exceptions propagate to the caller.
 
-Array and stream compression produce identical bytes within one stream block.
+In Packet mode array and stream compression produce identical bytes. In Stream
+mode they produce identical bytes within one input block.
 For larger messages their REINIT placement may differ; both formats interoperate
 with both APIs in Python and .NET.
 
@@ -64,16 +84,17 @@ with both APIs in Python and .NET.
 
 | Field | Default | Accepted values |
 | --- | --- | --- |
+| `mode` | `CompressionMode.PACKET` | `STREAM` or `PACKET` |
 | `default_codeword_size` | 6 | 6â€“16 bits |
 | `default_ordinal_size` | 7 | 7 or 8 bits |
 | `max_codewords` | 1024 | 256â€“65535, including four control codes |
 | `maximum_string_length` | `MaximumStringLength.VALUE_255` | VALUE_46, VALUE_78, VALUE_142, VALUE_255 |
-| `history_limit` | 3072 | 512â€“2147483647 bytes |
+| `history_limit` | 3072 | 512â€“2147483647 bytes; Stream only, ignored for Packet |
 | `hex` | False | Boolean diagnostic formatting switch |
 
 Call `options.validate()` to check values explicitly. Each codec validates and
 copies options at construction; later changes affect only subsequently created
-codecs. Required REINIT controls are always emitted. Unused legacy options are
+codecs. Required REINIT controls are emitted in Stream mode. Unused legacy options are
 removed. Codec instances are reusable but are not thread-safe.
 
 `encoder.node_tree` and `decoder.string_collection` return tuples of detached
@@ -124,7 +145,7 @@ wrappers. Methods, fields and module names use snake_case; classes use PascalCas
 | `node.type` | `node.operation` |
 | `entry.start_pos` | `entry.start_position` |
 | Diagnostic `to_string()` | Python `str(object)` |
-| `max_dictionary_size`, `emit_reinit_control` | Removed; use `max_codewords`; required REINIT is unconditional |
+| `max_dictionary_size`, `emit_reinit_control` | Removed; use `max_codewords`; required Stream REINIT is unconditional |
 | `GXCompressionInfo`, `GXIntEnum` | Removed implementation helpers; enums use `enum.IntEnum` |
 
 `BitArray` is now an internal codec implementation detail and is no longer

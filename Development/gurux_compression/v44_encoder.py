@@ -24,7 +24,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0-only OR LicenseRef-Gurux-Commercial
 # --------------------------------------------------------------------------
-"""V.44 compression with bounded history and optional detached diagnostics."""
+"""V.44 Packet/Stream compression with optional detached diagnostics."""
 
 # Protocol state and detached snapshots intentionally span these fields/helpers.
 # pylint: disable=duplicate-code,protected-access,too-many-instance-attributes,too-many-arguments,too-many-positional-arguments,too-many-branches,too-many-statements
@@ -34,8 +34,8 @@ from gettext import gettext as _
 
 from ._bit_array import _BitArray
 from ._bit_writer import _BitWriter
-from ._stream_io import read_bytes, validate_streams
-from .enums import Operation
+from ._stream_io import read_bytes, validate_streams, write_all
+from .enums import CompressionMode, Operation
 from .v44_node import V44Node
 from .v44_options import V44Options
 from .v44_trace_args import V44TraceArgs
@@ -201,11 +201,12 @@ class V44Encoder:
         self._compressed.size = 0
         self.reset()
         history_end = index = 0
-        input_end = min(len(data), self._options.history_limit)
+        input_end = (len(data) if self._options.mode == CompressionMode.PACKET
+                     else min(len(data), self._options.history_limit))
         previous = Operation.ORDINAL
         self._notify(Operation.START, None, data, 0)
         while index < len(data):
-            if (
+            if self._options.mode == CompressionMode.STREAM and (
                 index == input_end
                 or 4 + len(self._nodes) >= self._options.max_codewords
             ):
@@ -217,6 +218,7 @@ class V44Encoder:
                 previous = Operation.NONE
                 self._notify(Operation.REINIT, None, data, index)
 
+            can_add = 4 + len(self._nodes) < self._options.max_codewords
             value = data[index]
             history_end += 1
             root = self._roots[value]
@@ -229,10 +231,11 @@ class V44Encoder:
                 self._write_ordinal(value, previous)
                 previous = Operation.ORDINAL
                 node = self._new_node(index + 1, 1, data, index, 1, previous)
-                self._nodes.append(node)
+                if can_add:
+                    self._nodes.append(node)
                 if root:
                     self._notify(Operation.ORDINAL, node, data, index)
-                if index + 1 < len(data):
+                if can_add and index + 1 < len(data):
                     if root:
                         self._link_sibling(root, node)
                     else:
@@ -264,8 +267,9 @@ class V44Encoder:
                     consumed + extension,
                     Operation.STRING_EXTENSION,
                 )
-                self._link_child(matched, node)
-                self._nodes.append(node)
+                if can_add:
+                    self._link_child(matched, node)
+                    self._nodes.append(node)
                 self._write_string(matched.codeword, extension)
                 self._notify(Operation.PROCESSING, matched.codeword, data, 0)
                 previous = Operation.STRING_EXTENSION
@@ -275,7 +279,7 @@ class V44Encoder:
                 node = self._new_node(
                     index + consumed, 1, data, index, consumed, Operation.CODEWORD
                 )
-                if consumed < int(self._options.maximum_string_length):
+                if can_add and consumed < int(self._options.maximum_string_length):
                     self._link_child(matched, node)
                     self._nodes.append(node)
                 self._notify(Operation.CODEWORD, node, data, 0)
@@ -305,7 +309,7 @@ class V44Encoder:
         return self._compressed.array()
 
     def compress_stream(self, source: BinaryIO, target: BinaryIO) -> None:
-        """Synchronously compress binary streams in bounded input blocks.
+        """Compress one buffered Packet, or Stream in bounded input blocks.
 
         Neither stream is closed, flushed or sought. Short reads and partial
         writes are supported. Streams must be distinct and blocking. Completed
@@ -313,6 +317,15 @@ class V44Encoder:
         I/O and callback exceptions propagate unchanged.
         """
         validate_streams(source, target)
+        if self._options.mode == CompressionMode.PACKET:
+            packet = bytearray()
+            while True:
+                chunk = read_bytes(source, 65536)
+                if not chunk:
+                    break
+                packet.extend(chunk)
+            write_all(target, self.compress(packet))
+            return
         capacity = min(self._options.history_limit, 65536)
         writer = _BitWriter(target)
         pending = b""

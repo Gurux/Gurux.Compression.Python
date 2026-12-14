@@ -26,7 +26,7 @@
 # --------------------------------------------------------------------------
 """Python V.44 codecs, negotiated options and detached diagnostics."""
 
-from .enums import MaximumStringLength, Operation
+from .enums import CompressionMode, MaximumStringLength, Operation
 from .invalid_data_error import InvalidDataError
 from .v44_decoder import V44Decoder
 from .v44_decoder_entry import V44DecoderEntry
@@ -36,6 +36,7 @@ from .v44_options import V44Options
 from .v44_trace_args import V44TraceArgs
 
 __all__ = [
+    "CompressionMode",
     "InvalidDataError",
     "MaximumStringLength",
     "Operation",

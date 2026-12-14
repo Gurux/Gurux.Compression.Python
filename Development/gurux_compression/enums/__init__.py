@@ -28,8 +28,10 @@
 
 from .operation import Operation
 from .maximum_string_length import MaximumStringLength
+from .compression_mode import CompressionMode
 
 __all__ = [
+    "CompressionMode",
     "Operation",
     "MaximumStringLength",
 ]

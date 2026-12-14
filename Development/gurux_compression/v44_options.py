@@ -30,7 +30,7 @@ from copy import copy
 from dataclasses import dataclass
 from gettext import gettext as _
 
-from .enums import MaximumStringLength
+from .enums import MaximumStringLength, CompressionMode
 
 
 @dataclass
@@ -42,7 +42,8 @@ class V44Options:
         default_ordinal_size: Initial literal width, 7 or 8 bits.
         max_codewords: Exclusive codeword limit, including four control codes.
         maximum_string_length: One of the four negotiated V.44 string modes.
-        history_limit: Maximum history bytes between REINIT controls, at least 512.
+        history_limit: Stream history bound, at least 512; ignored for Packet.
+        mode: Packet by default; each call handles one independent packet.
         hex: Force hexadecimal formatting of diagnostic values.
     """
 
@@ -52,6 +53,7 @@ class V44Options:
     maximum_string_length: MaximumStringLength = MaximumStringLength.VALUE_255
     history_limit: int = 3072
     hex: bool = False
+    mode: CompressionMode = CompressionMode.PACKET
 
     def validate(self) -> None:
         """Raise ValueError for unsupported types, bit widths or protocol limits."""
@@ -59,7 +61,6 @@ class V44Options:
             ("default_codeword_size", 6, 16),
             ("default_ordinal_size", 7, 8),
             ("max_codewords", 256, 65535),
-            ("history_limit", 512, 2147483647),
         ):
             value = getattr(self, name)
             if (
@@ -72,6 +73,18 @@ class V44Options:
                         "{name} must be an integer between {minimum} and {maximum}."
                     ).format(name=name, minimum=minimum, maximum=maximum)
                 )
+        if (
+            not isinstance(self.mode, int)
+            or isinstance(self.mode, bool)
+            or self.mode not in tuple(CompressionMode)
+        ):
+            raise ValueError(_("Unsupported compression mode."))
+        if self.mode == CompressionMode.STREAM and (
+            not isinstance(self.history_limit, int)
+            or isinstance(self.history_limit, bool)
+            or not 512 <= self.history_limit <= 2147483647
+        ):
+            raise ValueError(_("Stream history must be at least 512 bytes."))
         if not isinstance(
             self.maximum_string_length, int
         ) or self.maximum_string_length not in tuple(MaximumStringLength):
